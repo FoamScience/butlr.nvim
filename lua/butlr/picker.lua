@@ -44,7 +44,7 @@ local function branch_prefix(branch)
   return branch.depth > 1 and "└" .. string.rep("──", branch.depth - 1) .. " " or ""
 end
 
---- Route a source change onto the chosen target using the 0.22 command set.
+--- Route a source change onto the chosen target using the 0.23 command set.
 --- `but rub`/`but stage` were retired; assignment is now amend/commit/squash/move.
 local function dispatch(source, item)
   local committed = source.commit_id ~= nil
@@ -83,7 +83,8 @@ function M.assign()
 
   if hunk then
     source = { id = hunk.id, commit_id = hunk.commit_id }
-    source_label = ("%s (%s)"):format(hunk.id, file_data.path)
+    -- `but diff <commit> --json` has no hunk IDs, so committed sources are whole files
+    source_label = ("%s (%s%s)"):format(hunk.id, file_data.path, hunk.commit_id and ", whole file" or "")
   elseif file_data then
     source = { id = file_data.id, commit_id = file_data.commit_id }
     source_label = ("%s (%s)"):format(file_data.id, file_data.path)
@@ -99,7 +100,7 @@ function M.assign()
       text = "uncommitted",
       icon = icons.uncommit,
       icon_hl = "DiagnosticWarn",
-      cli_id = "zz",
+      cli_id = "@",
       desc = "uncommit back into the working tree",
       kind = "uncommitted",
     })
@@ -167,9 +168,9 @@ function M.branches()
       text = "uncommitted",
       icon = icons.unassigned,
       icon_hl = "DiagnosticWarn",
-      cli_id = "zz",
+      cli_id = "@",
       desc = #state.data.unassigned .. " uncommitted files",
-      branch = { cli_id = "zz", name = "uncommitted" },
+      branch = { cli_id = "@", name = "uncommitted" },
     })
   end
 
@@ -212,9 +213,15 @@ function M.branches()
 end
 
 function M._branch_actions(branch)
-  local is_uncommitted = branch.cli_id == "zz"
+  local is_uncommitted = branch.cli_id == "@"
   local items = {
-    { text = "Absorb uncommitted changes", icon = icons.absorb, icon_hl = "DiagnosticHint", action = "absorb" },
+    {
+      text = "Absorb all uncommitted changes",
+      icon = icons.absorb,
+      icon_hl = "DiagnosticHint",
+      desc = "into the commits they belong to, on any branch",
+      action = "absorb",
+    },
   }
 
   if is_uncommitted then
@@ -226,7 +233,13 @@ function M._branch_actions(branch)
       icon_hl = "Number",
       action = "commit",
     })
-    table.insert(items, { text = "Unapply", icon = icons.unapply, icon_hl = "DiagnosticWarn", action = "unapply" })
+    table.insert(items, {
+      text = "Unapply",
+      icon = icons.unapply,
+      icon_hl = "DiagnosticWarn",
+      desc = "with the rest of its stack",
+      action = "unapply",
+    })
   end
 
   snacks_pick(items, {
@@ -238,7 +251,7 @@ function M._branch_actions(branch)
       if item.action == "absorb" then
         actions.absorb()
       elseif item.action == "discard" then
-        actions.discard("zz")
+        actions.discard("@")
       elseif item.action == "commit" then
         vim.ui.input({ prompt = "Commit message for " .. branch.name .. ": " }, function(msg)
           if msg and msg ~= "" then

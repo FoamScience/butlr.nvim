@@ -53,24 +53,32 @@ local function parse_status(status)
   local state = {
     unassigned = status.uncommittedChanges or {},
     branches = {},
-    staging_areas = {},
+    uncommitted_ids = {},
+    assigned_branch = {},
     merge_base = status.mergeBase,
     upstream = status.upstreamState,
     conflicted = false,
   }
 
+  for _, change in ipairs(state.unassigned) do
+    if change.filePath and change.cliId then
+      state.uncommitted_ids[change.filePath] = change.cliId
+    end
+  end
+
   for _, stack in ipairs(status.stacks or {}) do
-    local stack_cli_id = stack.cliId or ""
     local root_branch_name = ""
     if stack.branches and #stack.branches > 0 then
       root_branch_name = stack.branches[#stack.branches].name or ""
     end
 
-    if stack.assignedChanges and #stack.assignedChanges > 0 and stack_cli_id ~= "" then
-      table.insert(state.staging_areas, {
-        cli_id = stack_cli_id,
-        branch_name = root_branch_name,
-      })
+    for _, change in ipairs(stack.assignedChanges or {}) do
+      if change.filePath then
+        state.assigned_branch[change.filePath] = root_branch_name
+        if change.cliId then
+          state.uncommitted_ids[change.filePath] = change.cliId
+        end
+      end
     end
 
     local branches = stack.branches or {}
@@ -118,13 +126,14 @@ local function parse_changed_lines(diff_text, new_start)
   return added, removed_at
 end
 
--- Committed diffs carry no per-file `id`; their CLI IDs come from
--- `but status -f` (commits[].changes[].cliId), keyed by path.
+-- Uncommitted diffs emit one entry per hunk with a `<file>:<hunk>` id; committed
+-- diffs carry no id. File-level CLI IDs come from `but status -f`, keyed by path.
 local function parse_diff(diff_data, fallback_id, id_by_path)
   local hunks = {}
   for _, change in ipairs(diff_data.changes or {}) do
     if change.diff and change.diff.hunks then
-      local hunk_id = change.id or (id_by_path and id_by_path[change.path]) or fallback_id
+      local file_id = (id_by_path and id_by_path[change.path]) or change.id or fallback_id
+      local hunk_id = change.id or file_id
       local file_hunks = {}
       for _, h in ipairs(change.diff.hunks) do
         local added, removed_at = parse_changed_lines(h.diff or "", h.newStart)
@@ -142,7 +151,7 @@ local function parse_diff(diff_data, fallback_id, id_by_path)
         vim.list_extend(hunks[change.path].hunks, file_hunks)
       else
         hunks[change.path] = {
-          id = hunk_id,
+          id = file_id,
           path = change.path,
           status = change.status,
           hunks = file_hunks,
@@ -162,6 +171,11 @@ local function merge_hunks(target, source, branch_name, commit_id)
     file_change.commit_id = commit_id
     if target[path] then
       vim.list_extend(target[path].hunks, file_change.hunks)
+      -- diffs finish in any order; the uncommitted file ID wins for file-level actions
+      if not commit_id then
+        target[path].id = file_change.id
+        target[path].commit_id = nil
+      end
     else
       target[path] = file_change
     end
@@ -193,8 +207,6 @@ function M._do_refresh(callback)
     on_success = function(status_data)
       local parsed = parse_status(status_data)
 
-      local staging_areas = parsed.staging_areas or {}
-
       -- Collect commits from unintegrated branches
       local commit_sources = {}
       for _, branch in ipairs(parsed.branches) do
@@ -214,8 +226,8 @@ function M._do_refresh(callback)
         end
       end
 
-      -- Phase 2: fetch unassigned + staging areas + committed diffs in parallel
-      local total = 1 + #staging_areas + #commit_sources
+      -- Phase 2: fetch uncommitted + committed diffs in parallel
+      local total = 1 + #commit_sources
       local pending = total
       local all_hunks = {}
 
@@ -239,31 +251,20 @@ function M._do_refresh(callback)
         end
       end
 
-      -- Unassigned diff
+      -- `but diff <stack>` is unsupported; stack-assigned files are part of the
+      -- plain uncommitted diff and get their branch from status.
       cli.run({ "diff" }, {
         on_success = function(data)
-          local hunks = parse_diff(data)
-          merge_hunks(all_hunks, hunks, nil)
+          local hunks = parse_diff(data, nil, parsed.uncommitted_ids)
+          for path, file_change in pairs(hunks) do
+            merge_hunks(all_hunks, { [path] = file_change }, parsed.assigned_branch[path])
+          end
           try_finish()
         end,
         on_error = function()
           try_finish()
         end,
       })
-
-      -- Staged diffs per staging area
-      for _, sa in ipairs(staging_areas) do
-        cli.run({ "diff", sa.cli_id }, {
-          on_success = function(data)
-            local hunks = parse_diff(data)
-            merge_hunks(all_hunks, hunks, sa.branch_name)
-            try_finish()
-          end,
-          on_error = function()
-            try_finish()
-          end,
-        })
-      end
 
       -- Committed diffs per commit
       for _, cs in ipairs(commit_sources) do
@@ -291,7 +292,7 @@ function M.update_from_status_after(status_data)
   if not status_data then
     return
   end
-  -- Full refresh since staging areas may have changed
+  -- Full refresh since stack assignments may have changed
   M._do_refresh()
 end
 
@@ -305,12 +306,16 @@ function M.get_hunk_at_cursor()
   end
 
   local cursor_line = vim.api.nvim_win_get_cursor(0)[1]
+  local committed_match
   for _, hunk in ipairs(file_data.hunks) do
     if cursor_line >= hunk.new_start and cursor_line < hunk.new_start + math.max(hunk.new_lines, 1) then
-      return hunk, file_data
+      if not hunk.commit_id then
+        return hunk, file_data
+      end
+      committed_match = committed_match or hunk
     end
   end
-  return nil, file_data
+  return committed_match, file_data
 end
 
 return M
