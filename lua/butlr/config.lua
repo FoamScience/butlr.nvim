@@ -7,8 +7,8 @@ local defaults = {
     -- butlr is written against the `but` CLI surface below; outside this range
     -- flags and subcommands differ enough to produce silently empty state.
     check_version = true,
-    min_version = "0.22.0",
-    max_tested_version = "0.22",
+    min_version = "0.23.0",
+    max_tested_version = "0.23",
   },
   virtual_text = {
     enabled = true,

@@ -12,9 +12,10 @@ out of the way everywhere else.
 - **Inline hunk attribution** — signs + end-of-line virtual text show the
   branch each changed hunk is assigned to (or that it's still unassigned).
 - **Assign picker** — route the hunk/file under the cursor onto another branch,
-  amend it into a commit, or uncommit it back into the working tree.
+  amend it into a commit, or uncommit it back into the working tree. A committed
+  hunk acts as its whole file: `but diff <commit> --json` carries no hunk IDs.
 - **Branch picker** — absorb, commit uncommitted changes onto a branch, discard,
-  and unapply.
+  and unapply (which takes the rest of the branch's stack with it).
 - **Hunk navigation** — jump between hunks in the current file or across the
   whole worktree.
 - **Statusline component** — active branches, unassigned count, conflict flag.
@@ -25,7 +26,7 @@ out of the way everywhere else.
 
 - Neovim ≥ 0.10 (uses `vim.system` and `vim.uv`)
 - [GitButler](https://gitbutler.com/) with the `but` CLI on your `$PATH`,
-  **version 0.22.x** (see [Supported `but` versions](#supported-but-versions))
+  **version 0.23.x** (see [Supported `but` versions](#supported-but-versions))
 - [folke/snacks.nvim](https://github.com/folke/snacks.nvim) — for the pickers
 
 ## Installation
@@ -69,8 +70,8 @@ require("butlr").setup({
   },
   cli = {
     check_version = true,              -- refuse to enable on an unsupported `but`
-    min_version = "0.22.0",
-    max_tested_version = "0.22",       -- newer minors only warn
+    min_version = "0.23.0",
+    max_tested_version = "0.23",       -- newer minors only warn
   },
   notify_conflicts = true,             -- notify when conflicted commits appear
 })
@@ -117,7 +118,7 @@ structured tables if you want to build your own component.
 
 ## Supported `but` versions
 
-butlr targets the `but` **0.22.x** command surface and refuses to enable outside
+butlr targets the `but` **0.23.x** command surface and refuses to enable outside
 it, because an unsupported CLI fails silently rather than loudly — every JSON
 read errors out and the buffer simply shows no hunks.
 
@@ -126,13 +127,16 @@ want to try a newer `but`, or set `check_version = false` to skip the guard.
 
 Notable upstream changes butlr tracks:
 
-| Older `but` | 0.22.x |
+| Older `but` | 0.23.x |
 |---|---|
 | global `-j` / `--status-after` | per-subcommand `--json` / `--status-after` |
 | `status.unassignedChanges` | `status.uncommittedChanges` |
 | `but rub <src> <tgt>` | `but squash -t`, `but move`, `but amend` |
 | `but stage <hunk> <branch>` | `but amend -t <branch>` / `but commit -b <branch>` |
 | `but mark` / `but unmark` | removed upstream, no replacement |
+| uncommitted area `zz` | `@` |
+| `but diff` one entry per file | one entry per hunk, id `<file>:<hunk>` |
+| `but diff <stack-id>` | unsupported; assigned files are in plain `but diff` |
 | `but branch new -a <anchor>` | `but branch new -A/-B <anchor>` |
 
 ## How it works
